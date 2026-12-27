@@ -95,9 +95,9 @@ class DataTypeFormatter:
                 }
             case pl.Struct:
                 fields: list[AvroSchema] = []
-                for field in dtype.fields:
+                for member in dtype.fields:
                     fields.append(
-                        {"name": field.name, "type": self.format_dtype(field.dtype)}  # pyright: ignore[reportArgumentType]
+                        {"name": member.name, "type": self.format_dtype(member.dtype)}  # pyright: ignore[reportArgumentType]
                     )
                 formatted = {
                     "type": "record",
