@@ -370,6 +370,42 @@ def test_timestamp_nanos() -> None:
     assert result.schema == expected
 
 
+def test_field_logical_type_ignored() -> None:
+    """Test that a logical type on the field, not its type, is ignored as avro does."""
+    fields = {
+        "timestamp": ("long", "timestamp-millis", 1000),
+        "time": ("int", "time-millis", 5000),
+        "decimal": ("bytes", "decimal", b"\x01\x00"),
+        "custom": ("string", "custom", "value"),
+    }
+    buff = BytesIO()
+    fastavro.writer(  # type: ignore
+        buff,
+        {
+            "type": "record",
+            "name": "schema",
+            "fields": [
+                {"name": name, "type": dtype, "logicalType": logical, "precision": 6}
+                for name, (dtype, logical, _) in fields.items()
+            ],
+        },
+        [{name: value for name, (_, _, value) in fields.items()}],
+    )
+    buff.seek(0)
+
+    result = read_avro(buff)
+    expected = pl.from_dict(
+        {name: [value] for name, (_, _, value) in fields.items()},
+        schema={
+            "timestamp": pl.Int64,
+            "time": pl.Int32,
+            "decimal": pl.Binary,
+            "custom": pl.String,
+        },
+    )
+    assert_frame_equal(result, expected)
+
+
 def test_fixed() -> None:
     """Test that we can read reference types."""
     buff = BytesIO()
@@ -538,6 +574,16 @@ def test_scan_limit_then_filter() -> None:
     lazy = scan_avro(buff, batch_size=3).head(6).filter(pl.col("x") > thresh)  # pyright: ignore[reportUnknownMemberType]
     reference = frame.head(6).filter(pl.col("x") > thresh)  # pyright: ignore[reportUnknownMemberType]
     assert_frame_equal(lazy.collect(), reference)
+
+
+def test_scan_only_row_index() -> None:
+    """Test that rows are still counted when no file column is needed."""
+    buff = BytesIO()
+    write_avro(pl.from_dict({"x": [*range(10)]}), buff)
+    buff.seek(0)
+
+    lazy = scan_avro(buff, batch_size=3).with_row_index().select("index")  # pyright: ignore[reportUnknownMemberType]
+    assert lazy.collect()["index"].to_list() == [*range(10)]
 
 
 def test_scan_stream_twice() -> None:
