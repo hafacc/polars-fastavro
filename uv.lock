@@ -1102,7 +1102,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastavro", specifier = ">=1.9.0" },
-    { name = "polars", specifier = ">=1.32.0" },
+    { name = "polars", specifier = ">=2.0.0" },
 ]
 
 [package.metadata.requires-dev]
