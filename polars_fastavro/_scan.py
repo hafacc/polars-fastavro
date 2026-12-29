@@ -1,6 +1,6 @@
-import glob as libglob
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
+from glob import has_magic, iglob
 from itertools import islice
 from os import path
 from pathlib import Path
@@ -163,25 +163,49 @@ def parse_schema(
             )
 
 
-def open_sources(
+def expand_path(source: str | Path, *, glob: bool) -> Iterator[str]:
+    """Expand a path to the files it names."""
+    expanded = path.expanduser(source)
+    # brackets are common in file names, so an exact match beats the pattern
+    if glob and has_magic(expanded) and not path.exists(expanded):
+        # sort for deterministic ordering of files
+        matches = sorted(iglob(expanded))
+        if not matches:
+            raise FileNotFoundError(f"no files matched glob pattern: {expanded}")
+        else:
+            yield from matches
+    else:
+        yield expanded
+
+
+def expand_sources(
     sources: Sequence[str | Path] | Sequence[BinaryIO] | str | Path | BinaryIO,
+    *,
     glob: bool,
-) -> Iterator[BinaryIO]:
+) -> list[str | BinaryIO]:
+    """Expand sources to a list of files and streams."""
     match sources:
         case [*_]:
             normed = sources
         case _:
             normed = [sources]
 
+    expanded: list[str | BinaryIO] = []
     for source in normed:
         match source:
             case str() | Path():
-                expanded = path.expanduser(source)
-                # sort for deterministic ordering of files
-                globbed = sorted(libglob.glob(expanded)) if glob else [expanded]
-                for fpath in globbed:
-                    with open(fpath, "rb") as fo:
-                        yield fo
+                expanded.extend(expand_path(source, glob=glob))
+            case _:
+                expanded.append(source)
+    return expanded
+
+
+def open_sources(sources: Sequence[str | BinaryIO]) -> Iterator[BinaryIO]:
+    for source in sources:
+        match source:
+            case str():
+                with open(source, "rb") as fo:
+                    yield fo
             case _ if source.seekable():
                 start = source.tell()
                 try:
@@ -194,13 +218,12 @@ def open_sources(
 
 
 def iter_readers(
-    sources: Sequence[str | Path] | Sequence[BinaryIO] | str | Path | BinaryIO,
+    sources: Sequence[str | BinaryIO],
     *,
-    glob: bool,
     parse_logical_types: bool,
     single_col_name: str | None,
 ) -> tuple[pl.Schema, bool, Iterator[Iterable[object]]]:
-    source_iter = open_sources(sources, glob)
+    source_iter = open_sources(sources)
     if (first := next(source_iter, None)) is None:
         raise ValueError("sources were empty")
 
@@ -259,11 +282,14 @@ def scan_avro(
         backed by physical types that can will be parsed as those physical types
         instead.
     batch_size : How many rows to attempt to read at a time.
-    glob : If true, expand path sources with glob patterns.
+    glob : If true, expand path sources with glob patterns when `scan_avro` is
+        called, not when collected. A path that exists exactly as written is
+        used as is. A pattern that matches no files raises a `FileNotFoundError`.
     single_col_name : If not None and the avro schema isn't a record, wrap
         values in a record with a single field called `single_col_name`.
     """
     def_batch_size = batch_size
+    expanded = expand_sources(sources, glob=glob)
 
     schema: pl.Schema | None = None
     singleton: bool | None = None
@@ -279,8 +305,7 @@ def scan_avro(
             )
         else:
             schema, singleton, readers = iter_readers(
-                sources,
-                glob=glob,
+                expanded,
                 parse_logical_types=convert_logical_types,
                 single_col_name=single_col_name,
             )
@@ -300,8 +325,7 @@ def scan_avro(
         nonlocal opened_readers
         if opened_readers is None:
             _, _, readers = iter_readers(
-                sources,
-                glob=glob,
+                expanded,
                 parse_logical_types=convert_logical_types,
                 single_col_name=single_col_name,
             )
@@ -358,7 +382,9 @@ def read_avro(  # noqa: PLR0913
         backed by physical types that can will be parsed as those physical types
         instead.
     batch_size : How many rows to read at a time.
-    glob : Whether to interpret glob patterns in files.
+    glob : Whether to interpret glob patterns in files. A path that exists
+        exactly as written is used as is. A pattern that matches no files raises
+        a `FileNotFoundError`.
     single_col_name : If not None and the avro schema isn't a record, wrap
         values in a record with a single field called `single_col_name`.
     """

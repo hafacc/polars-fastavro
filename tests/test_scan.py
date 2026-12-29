@@ -3,6 +3,7 @@
 from datetime import time
 from decimal import Decimal
 from io import BytesIO
+from pathlib import Path
 from uuid import UUID
 
 import fastavro
@@ -522,6 +523,34 @@ def test_filename_in_err() -> None:
     """Test that invalid filename is reported in error."""
     lazy = scan_avro("does not exist", glob=False)
     with pytest.raises(Exception, match="does not exist"):
+        lazy.collect()
+
+
+@pytest.mark.parametrize(
+    "sources",
+    ["resources/*.missing", ["resources/food.avro", "resources/*.missing"]],
+)
+def test_glob_no_match_errors(sources: str | list[str]) -> None:
+    """A glob matching no files raises instead of silently dropping data."""
+    with pytest.raises(FileNotFoundError, match="no files matched glob pattern"):
+        scan_avro(sources)
+
+
+def test_glob_prefers_exact_file(tmp_path: Path) -> None:
+    """A file whose name looks like a pattern is read instead of expanded."""
+    bracketed = pl.from_dict({"x": [1]})
+    plain = pl.from_dict({"x": [2]})
+    write_avro(bracketed, tmp_path / "data[1].avro")
+    write_avro(plain, tmp_path / "data1.avro")
+
+    assert_frame_equal(read_avro(tmp_path / "data[1].avro"), bracketed)
+    assert_frame_equal(read_avro(tmp_path / "data[12].avro"), plain)
+
+
+def test_missing_file_in_list_errors() -> None:
+    """A missing file raises instead of silently dropping data."""
+    lazy = scan_avro(["resources/food.avro", "resources/missing.avro"])
+    with pytest.raises(Exception, match="No such file"):
         lazy.collect()
 
 
