@@ -8,6 +8,7 @@ from typing import BinaryIO, TypeVar
 
 import fastavro
 import polars as pl
+import polars.selectors as cs
 from polars.io.plugins import register_io_source
 
 R = TypeVar("R")
@@ -124,8 +125,7 @@ class DataTypeParser:
                 parsed: list[tuple[str, pl.DataType]] = []
                 for obj in fields:  # pyright: ignore[reportUnknownVariableType]
                     match obj:
-                        case {"name": str() as name, "type": str()}:
-                            parsed.append((name, self.parse_dtype(new_namespace, obj)))  # pyright: ignore[reportUnknownArgumentType]
+                        # avro ignores a logical type set on the field itself
                         case {"name": str() as name, "type": object() as dtype}:
                             parsed.append(
                                 (name, self.parse_dtype(new_namespace, dtype))
@@ -319,8 +319,11 @@ def scan_avro(
 
         for batch in chunk(records, batch_size or def_batch_size):
             lazy = pl.from_dicts(batch, schema).lazy()  # pyright: ignore[reportArgumentType]
-            if with_columns is not None:
+            if with_columns:
                 lazy = lazy.select(with_columns)  # pyright: ignore[reportUnknownMemberType]
+            elif with_columns is not None:
+                # selecting nothing loses the row count, dropping everything keeps it
+                lazy = lazy.drop(cs.all())
             if predicate is not None:
                 lazy = lazy.filter(predicate)  # pyright: ignore[reportUnknownMemberType]
             yield lazy.collect()
